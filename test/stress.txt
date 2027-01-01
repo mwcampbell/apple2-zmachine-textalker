@@ -1,0 +1,26 @@
+idle
+keys n
+idle
+more
+screen
+keys wide\r
+idle
+more
+keys entries\r
+idle
+more
+ctrl L
+idle
+key g
+idle
+key Return
+idle
+key Esc
+idle
+keys checksum\r
+idle 200
+more
+keys entries\r
+idle
+more
+screen

@@ -1,0 +1,10 @@
+# Third-party copyrighted files: not included (see README.md)
+/roms/
+/source-disks/
+
+# Games, and disks made from them
+/disks/
+*.dsk
+*.z3
+
+__pycache__/
