@@ -5,7 +5,8 @@
 ;       .word address, length       followed by `length` bytes
 ; and build.py applies them to pristine copies of the interpreter ($0800-$28FF)
 ; and of TEXTALKER.OBJ ($D000-$FFFF).  build.py checks both originals by hash
-; first, so the addresses below can be trusted.
+; first, so the addresses below can be trusted.  The last record isn't a patch,
+; but the decompressor; see there for how the disk is loaded.
 ;
 ; Labels for the original interpreter code (S1275 and so on) follow Eric
 ; Smith's disassembly, zip-late.asm in https://github.com/brouhaha/a2zip
@@ -59,7 +60,6 @@ nlocals = $91                   ; Z90+1: local variables in the called routine
 zchar   = $E2                   ; last character given to putc
 zbufhi  = $ED                   ; high byte of read_sector's destination
 linebuf = $0200                 ; output line buffer, also the input buffer
-readsec = $0DB9                 ; read_sector: read next sector to (zbufhi)
 getkey  = $11D8                 ; S11c5: get an ASCII character in A
 putc    = $1253                 ; S1275: print ASCII char in A; keeps X and Y
 msgout  = $12F8                 ; msg_out: print Y characters at A:X
@@ -67,6 +67,10 @@ locals  = $3100                 ; local variables of the current routine
 getbyte = $2348                 ; S2336: get the next byte of Z-code
 newline = $151C                 ; op_new_line
 putline = $155C                 ; S156f: print the line buffer
+
+; --- Startup ---------------------------------------------------------------
+PACKAT  = $6000                 ; where tracks 1 to 3 are loaded.  The story goes
+PACKLEN = 48                    ; here later.
 
 ; --- Textalker ------------------------------------------------------------
 TTOUT   = $D006                 ; character output (after PHA, card switched in)
@@ -80,7 +84,6 @@ TTWORD  = $FD9C                 ; nonzero: in the middle of a word
 TTWSTRT = $FDA6                 ; where that word starts
 TTRATE  = $FFB1                 ; 0: expanded (slow), $FF: compressed (fast)
 TTFRAME = $FFC9                 ; frames left in this phoneme
-TTPAGE0 = $FE                   ; this page of TEXTALKER.OBJ is all zeros
 
 ; Values for `route`, which says where output goes
 BOTH    = $00
@@ -211,9 +214,9 @@ noqueue:
 pollx:  .byte   0
         ENDPATCH 0
 
-; The story now starts on track 5, because Textalker is on tracks 2 to 4.
+; The story now starts on track 4 instead of 3, to make room for Textalker.
         PATCH   $0DB2, $0DB3
-        .byte   5
+        .byte   4
         ENDPATCH
 
 ; Backspace during input: speak the character being deleted.
@@ -265,8 +268,17 @@ pollx:  .byte   0
 
 ; Startup.  The 80-column question used to be here; the answer is now always
 ; no, and the space is used for loading Textalker and asking about the speech
-; rate instead.  Restarting the game doesn't come through here.  At this point the disk
-; code is ready to read the sector after the interpreter: track 2, sector 1.
+; rate instead.  Restarting the game doesn't come through here.
+;
+; This used to read the rest of the interpreter, from track 1.  Now, tracks 1 to
+; 3 have the decompressor, the rest of the interpreter, and Textalker.
+        PATCH   $1758, $1760
+        lda     #>PACKAT
+        sta     zbufhi
+        lda     #PACKLEN
+        sta     $8E             ; sector count
+        ENDPATCH
+
         PATCH   $1723, $173D
 ask:    .byte   "Fast speech? (Y/N) >"
 asklen  = * - ask
@@ -277,7 +289,8 @@ asklen  = * - ask
         ENDPATCH
 
         PATCH   $177D, $17BE
-hook:   jsr     loadtt
+hook:   jsr     PACKAT          ; now there's something at $1800 and $D000
+        jsr     starttt
         jsr     HOME
         ldx     #<ask
         lda     #>ask
@@ -399,24 +412,11 @@ ttint:  rti                     ; NMI and IRQ vectors for the language card
 
 ; --- Startup ----------------------------------------------------------------
 
-; Load Textalker into the language card, as TEXTALKER.RAM would.
-loadtt: lda     ROMINWR
+; Textalker has been unpacked into the language card.  Hook it up, as
+; TEXTALKER.RAM would.
+starttt:
         lda     ROMINWR
-        lda     #$D0
-        sta     zbufhi
-@next:  jsr     readsec         ; also increments zbufhi
-        lda     zbufhi
-        beq     @loaded
-        cmp     #TTPAGE0        ; this page is not on the disk, just clear it
-        bne     @next
-        lda     #0
-        tay
-@clear: sta     TTPAGE0*256,y
-        iny
-        bne     @clear
-        inc     zbufhi
-        bne     @next           ; always
-@loaded:
+        lda     ROMINWR
         jsr     setid
         lda     LCBANK1
         lda     LCBANK1
@@ -713,3 +713,138 @@ ttslot: pha
         PATCH   $FFFA, $10000
         .word   ttint, ttreset, ttint
         ENDPATCH
+
+;===========================================================================
+; Decompressor.  build.py puts this at the start of track 1, followed by the
+; compressed data: first $1800-$28FF, and then $D000-$FFFF.
+;===========================================================================
+; The format is described in lz.py.  The variables are in part of the zero page
+; that the interpreter clears later.
+src     = $80                   ; next byte of compressed data
+dst     = $82                   ; where the next byte goes
+from    = $84                   ; where a match is being copied from
+dist    = $86                   ; distance back, minus 1
+bits    = $88                   ; bits not used yet, then a 1, then zeros
+
+        .word   PACKAT, packed - PACKAT
+        .org    PACKAT
+        lda     LCBANK1         ; read and write the language card
+        lda     LCBANK1
+        lda     #<packed
+        sta     src
+        lda     #>packed
+        sta     src+1
+        ldx     #$18
+        jsr     unpack
+        ldx     #$D0
+        jsr     unpack
+        lda     ROMIN
+        rts
+
+; Get a bit in the carry; keeps A and X.  This is most of the work, so it isn't
+; a subroutine.
+.macro  getbit
+        asl     bits
+        bne     *+5
+        jsr     refill
+.endmacro
+
+; Unpack to page X.  Y is 0 except while copying.
+unpack: stx     dst+1
+        ldy     #0
+        sty     dst
+        lda     #$80
+        sta     bits
+
+@lits:  jsr     gamma
+@lit:   lda     (src),y
+        sta     (dst),y
+        iny
+        dex
+        bne     @lit
+        tya
+        clc
+        adc     src
+        sta     src
+        bcc     :+
+        inc     src+1
+:       jsr     advance
+        getbit
+        bcs     @match
+        jsr     gamma           ; repeat
+
+@copy:  lda     dst             ; from = dst - dist - 1
+        clc
+        sbc     dist
+        sta     from
+        lda     dst+1
+        sbc     dist+1
+        sta     from+1
+@byte:  lda     (from),y
+        sta     (dst),y
+        iny
+        dex
+        bne     @byte
+        jsr     advance
+        getbit
+        bcc     @lits
+
+@match: jsr     gamma           ; high part of the distance, plus 1
+        inx
+        beq     done            ; it was 255
+        dex
+        dex
+        txa
+        lsr
+        sta     dist+1
+        tya                     ; 0
+        ror
+        sta     dist
+        jsr     nextbyt
+        lsr                     ; the carry is the first bit of the length
+        php
+        ora     dist
+        sta     dist
+        plp
+        jsr     gamma2
+        inx
+        bne     @copy           ; always
+
+; dst += Y, Y = 0
+advance:
+        tya
+        clc
+        adc     dst
+        sta     dst
+        bcc     :+
+        inc     dst+1
+:       ldy     #0
+        rts
+
+; Get a number in X.  gamma2 is for when the first bit is already in the carry.
+gamma:  getbit
+gamma2: lda     #1
+@next:  bcs     @end
+        getbit
+        rol
+        getbit
+        jmp     @next
+@end:   tax
+done:   rts
+
+; `bits` is empty: get 8 more, and put the first in the carry.  Keeps A and X.
+refill: pha
+        jsr     nextbyt
+        rol                     ; the 1 that marked the end comes back in
+        sta     bits
+        pla
+        rts
+
+; Get a byte in A; keeps X and the carry
+nextbyt:
+        lda     (src),y
+        inc     src
+        bne     :+
+        inc     src+1
+:       rts
+packed:

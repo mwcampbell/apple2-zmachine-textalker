@@ -7,6 +7,7 @@ The interpreter comes from a disk image of The Lurking Horror, and Textalker
 3.1.3 from a DOS 3.3 disk image.  See README.md.
 """
 import argparse, hashlib, pathlib, struct, subprocess, sys, tempfile
+from lz import compress
 
 HERE = pathlib.Path(__file__).resolve().parent
 SECTOR, TRACKS = 256, 35
@@ -16,11 +17,13 @@ DOS_ORDER = [0, 7, 14, 6, 13, 5, 12, 4, 11, 3, 10, 2, 9, 1, 8, 15]
 # is also in the boot sector, at $0835.)
 INTERLEAVE = [0, 4, 8, 12, 1, 5, 9, 13, 2, 6, 10, 14, 3, 7, 11, 15]
 
-TERP_BASE, TERP_SECTORS = 0x0800, 33          # tracks 0, 1 and track 2 sector 0
+TERP_BASE, TERP_SECTORS = 0x0800, 33          # on Infocom's disk
+TRACK0_END = 0x1800                           # the part that isn't compressed
 TERP_SHA = "0943bc239954d74d7941b0fcf9e886a916c634bd610bfe16e76f982ad79b343f"
-TT_BASE, TT_ZERO_PAGE = 0xD000, 0xFE          # the zero page isn't stored
+TT_BASE = 0xD000
 TT_SHA = "9bf638e0b2cdabc12cb681d8e4fb15e03fdf85aae494b1d47cd959415ce96579"
-STORY_TRACK = 5
+PACK_BASE, PACK_SIZE = 0x6000, 3 * 16 * SECTOR # tracks 1 to 3, as loaded
+STORY_TRACK = 4
 STORY_MAX = (TRACKS - STORY_TRACK) * 16 * SECTOR
 
 
@@ -82,11 +85,15 @@ def assemble(listing=None):
 
 
 def apply(patches, terp, tt, verbose):
-    pos = 0
+    """Patch the interpreter and Textalker.  Returns the decompressor."""
+    pos, unpacker = 0, None
     while pos < len(patches):
         addr, n = struct.unpack_from("<HH", patches, pos)
         new = patches[pos + 4:pos + 4 + n]
         pos += 4 + n
+        if addr == PACK_BASE:
+            unpacker = new
+            continue
         mem, base = (tt, TT_BASE) if addr >= TT_BASE else (terp, TERP_BASE)
         at = addr - base
         if at < 0 or at + n > len(mem):
@@ -94,6 +101,7 @@ def apply(patches, terp, tt, verbose):
         if verbose:
             print(f"${addr:04X}: {mem[at:at + n][:24].hex(' ')}\n    -> {new[:24].hex(' ')}")
         mem[at:at + n] = new
+    return unpacker
 
 
 def main():
@@ -125,13 +133,15 @@ def main():
     check("TEXTALKER.OBJ on " + str(a.textalker_disk), tt, TT_SHA)
     tt = tt.ljust(0x3000, b"\0")
 
-    apply(assemble(a.listing), terp, tt, a.verbose)
-    pages = [tt[i:i + SECTOR] for i in range(0, len(tt), SECTOR)]
-    zero = pages.pop(TT_ZERO_PAGE - (TT_BASE >> 8))
-    assert not any(zero)
+    packed = apply(assemble(a.listing), terp, tt, a.verbose)
+    packed += compress(bytes(terp[TRACK0_END - TERP_BASE:])) + compress(bytes(tt))
+    if len(packed) > PACK_SIZE:
+        fail(f"the interpreter and Textalker are {len(packed) - PACK_SIZE} bytes too long to fit")
+    if a.verbose:
+        print(f"tracks 1 to 3: {len(packed)} bytes used, {PACK_SIZE - len(packed)} free")
 
     image = bytearray(TRACKS * 16 * SECTOR)
-    contents = bytes(terp) + b"".join(pages)
+    contents = bytes(terp[:TRACK0_END - TERP_BASE]) + packed.ljust(PACK_SIZE, b"\0")
     assert len(contents) == STORY_TRACK * 16 * SECTOR
     contents += story
     contents += bytes(-len(contents) % SECTOR)

@@ -2,7 +2,7 @@
 """Write talktest.inf: a game nearly as large as a disk can hold, for checking
 disk reads, paging and long text.  usage: make_stress.py OUT.inf [STRINGS]"""
 import sys
-n = int(sys.argv[2]) if len(sys.argv) > 2 else 1190
+n = int(sys.argv[2]) if len(sys.argv) > 2 else 1240
 W = ("brass lantern grue passage twisty hollow marble staircase copper thimble "
      "velvet raven orchard quartz ladder whisper").split()
 def calls():

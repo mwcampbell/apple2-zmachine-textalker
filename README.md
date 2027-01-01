@@ -37,7 +37,7 @@ speed at any later prompt.
 
 `build.py -v` shows each patch.
 
-Stories can be up to 122,880 bytes (120K) and must be version 3. To compile an
+Stories can be up to 126,976 bytes (124K) and must be version 3. To compile an
 Inform 6 game with PunyInform: `inform -v3 -~S +path/to/PunyInform/lib game.inf`
 
 ## Keys
@@ -60,16 +60,22 @@ the patches, and lays out the disk:
 
 | Track | Contents |
 | --- | --- |
-| 0, 1, and sector 0 of 2 | Boot sector and interpreter, `$0800`-`$28FF` |
-| Rest of 2, 3, 4 | Textalker, `$D000`-`$FFFF` (except page `$FE`, which is all zeros) |
-| 5 to 34 | Story (on Infocom's disks, it starts on track 3) |
+| 0 | Boot sector and first part of the interpreter, `$0800`-`$17FF` |
+| 1 to 3 | Decompressor, then the rest of the interpreter, `$1800`-`$28FF`, and Textalker, `$D000`-`$FFFF`, both compressed |
+| 4 to 34 | Story (on Infocom's disks, it starts on track 3) |
+
+Tracks 1 to 3 are loaded at `$6000`, where part of the story goes later, so the
+decompressor doesn't use any memory once the game starts. Without compression,
+the story would have to start on track 5. `lz.py` is the compressor, and
+describes the format, which is a variation on Einar Saukas's
+[ZX0](https://github.com/einar-saukas/ZX0).
 
 Changes to the interpreter:
 
 - The 80-column question is gone, replaced by the one about speech. First, that
-  code now loads Textalker into the language card, which this interpreter never
-  uses, and hooks it up. This does what `TEXTALKER.RAM` does, except that the
-  bank switching routines are in the interpreter's memory instead of DOS's.
+  code now unpacks Textalker into the language card, which this interpreter
+  never uses, and hooks it up. This does what `TEXTALKER.RAM` does, except that
+  the bank switching routines are in the interpreter's memory instead of DOS's.
 - Textalker pauses at every carriage return, so it isn't sent the ones that
   come from word wrap. It's told to speak at the end of each sentence instead.
 - Keys typed while the story is loading are dropped. Otherwise, pressing Return
@@ -103,6 +109,8 @@ Labels like `S1275` refer to Eric Smith's disassembly of the interpreter,
 keystrokes, and logs each thing that Textalker is given to say. It can also
 record the sound. `test/make_stress.py` writes a game that fills the disk, and
 `test/check_stress.py` checks a log of it; `test/stress.txt` is the script.
+`test/check_unpack.py` runs the decompressor in a 6502 emulator, and needs py65
+(`pip install py65`).
 (In the logs, a lower case `f` is a mark that Textalker adds between syllables.)
 
 ## License
