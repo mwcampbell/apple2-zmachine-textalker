@@ -53,6 +53,9 @@ IDROUT  = $FE1F                 ; returns carry clear on a IIGS
 
 ; --- Interpreter ----------------------------------------------------------
 bootslt = $60                   ; 16 * slot that we booted from
+argcnt  = $81                   ; number of operands of this instruction
+args    = $82                   ; their values, 2 bytes each
+nlocals = $91                   ; Z90+1: local variables in the called routine
 zchar   = $E2                   ; last character given to putc
 zbufhi  = $ED                   ; high byte of read_sector's destination
 linebuf = $0200                 ; output line buffer, also the input buffer
@@ -60,6 +63,7 @@ readsec = $0DB9                 ; read_sector: read next sector to (zbufhi)
 getkey  = $11D8                 ; S11c5: get an ASCII character in A
 putc    = $1253                 ; S1275: print ASCII char in A; keeps X and Y
 msgout  = $12F8                 ; msg_out: print Y characters at A:X
+locals  = $3100                 ; local variables of the current routine
 getbyte = $2348                 ; S2336: get the next byte of Z-code
 newline = $151C                 ; op_new_line
 putline = $155C                 ; S156f: print the line buffer
@@ -315,6 +319,28 @@ hook:   jsr     loadtt
 ;===========================================================================
 ; New code, in what was unused space at the end of the interpreter
 ;===========================================================================
+; A call with more arguments than the routine has local variables is supposed to
+; ignore the extra ones.  This interpreter stored them anyway, over variables
+; that belong to the caller.  ZILF's library makes calls like that on every turn.
+        PATCH   $20C1, $20EB
+setargs: lda    nlocals
+        asl
+        sta     nlocals-1       ; Z90, which is free by now
+        ldx     #0
+@arg:   dec     argcnt          ; the first operand is the routine
+        beq     @done
+        cpx     nlocals-1
+        bcs     @done
+        lda     args+2,x
+        sta     locals,x
+        lda     args+3,x
+        sta     locals+1,x
+        inx
+        inx
+        bne     @arg            ; always
+@done:
+        ENDPATCH
+
         PATCH   $273A, $2900
 
 ; --- The bridge between the interpreter and Textalker ---------------------

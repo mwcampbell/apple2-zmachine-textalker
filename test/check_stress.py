@@ -12,5 +12,5 @@ bad = 0
 for g in got:
     i = int(re.match(r"ENTRY (\d+)", g)[1])
     if g != line(i).upper(): bad += 1; print("BAD", g, "\n   ", line(i).upper())
-print(len(got), "entries spoken,", bad, "wrong;", "checksum:", re.findall(r"CHECKSUM IS \w+", text))
-sys.exit(bool(bad) or not got or "CHECKSUM IS RIGHT" not in text)
+print(len(got), "entries spoken,", bad, "wrong;", "checksum:", re.findall(r"CHECKSUM IS \w+", text), "calls:", re.findall(r"CALLS ARE \w+", text))
+sys.exit(bool(bad) or not got or "CHECKSUM IS RIGHT" not in text or "CALLS ARE RIGHT" not in text)

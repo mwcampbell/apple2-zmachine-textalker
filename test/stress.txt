@@ -3,6 +3,9 @@ keys n
 idle
 more
 screen
+keys calls\r
+idle
+more
 keys wide\r
 idle
 more

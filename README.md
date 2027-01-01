@@ -75,6 +75,10 @@ Changes to the interpreter:
 - Keys typed while the story is loading are dropped. Otherwise, pressing Return
   after Y or N would silence the introduction.
 - Backspace speaks the character that it deletes.
+- Calling a routine with more arguments than it accepts is now safe: the extra
+  ones are ignored, as the Z-machine standard says. Infocom's code overwrote the
+  caller's variables instead, which stopped games made with ZILF's library with
+  "Internal error 04".
 - `[MORE]` and the end of the game read the keyboard through the monitor, so
   that review mode works there. Brackets are now parentheses, which Textalker
   doesn't read out.
